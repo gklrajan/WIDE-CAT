@@ -52,13 +52,16 @@ for i = 1:numel(subfolders)
     subn = subfolders{i};
     inDir = fullfile(INPUT_ROOT, subn);
     outDir = fullfile(RESULT_ROOT, subn);
-    % skip if already processed
-    if exist(outDir, 'dir')
+    % skip if completed output already exists
+    outMatPath = fullfile(outDir, [subn '_motion_corrected.mat']);
+    if exist(outMatPath, 'file')
         fprintf('Skipping dataset (already exists): %s\n', subn);
         continue;
     end
 
-    mkdir(outDir);
+    if ~exist(outDir, 'dir')
+        mkdir(outDir);
+    end
     fprintf('Processing dataset: %s\n', subn);
 
     try
@@ -72,7 +75,7 @@ for i = 1:numel(subfolders)
         Ypre = zeros(Hb, Wb, T, 'single');
 
         for t = 1:T
-            I = imresize(Yraw(:, :, t), 0.5, 'bilinear');
+            I = imresize(Yraw(:, :, t), [Hb, Wb], 'bilinear');
             %   I = I - dark_img;
             %   I(I<0) = 0;
             Ypre(:, :, t) = I;
@@ -82,6 +85,9 @@ for i = 1:numel(subfolders)
 
         % STEP 3: Motion Correction
         Yf = Ypre; clear Ypre;
+        if mod(T, slices_per_vol) ~= 0
+            error('Frame count T=%d is not divisible by slices_per_vol=%d.', T, slices_per_vol);
+        end
         nvol = T / slices_per_vol;
         Mpr = zeros(size(Yf), 'single');
         shifts = zeros(nvol, slices_per_vol, 2);
@@ -94,12 +100,16 @@ for i = 1:numel(subfolders)
         for z = 1:slices_per_vol
             slice_idx = z:slices_per_vol:T;
             slab = Yf(:, :, slice_idx);
-            nref = max(10, round(0.2 * size(slab, 3)));
-            ref = median(slab(:, :, 1:nref), 3);
             slab_clipped = slab;
             clip_val = prctile(slab_clipped(:), clip_percentile);
-            slab_clipped(slab_clipped > clip_val) = clip_val;
-            Yf_clipped = slab_clipped / clip_val;
+            if clip_val > 0
+                slab_clipped(slab_clipped > clip_val) = clip_val;
+                Yf_clipped = slab_clipped / clip_val;
+            else
+                Yf_clipped = slab_clipped;
+            end
+            nref = min(size(Yf_clipped, 3), max(10, round(0.2 * size(Yf_clipped, 3))));
+            ref = median(Yf_clipped(:, :, 1:nref), 3);
 
             [~, cc] = normcorre_batch(Yf_clipped, opts, ref);
             Mz = apply_shifts(slab, cc, opts);

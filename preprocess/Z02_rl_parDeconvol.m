@@ -107,6 +107,10 @@ end
 
 %% Prevent accidental processing of anything under outputRoot
 
+inputRoot  = strip(inputRoot, 'right', filesep);
+outputRoot = strip(outputRoot, 'right', filesep);
+outputPrefix = [outputRoot filesep];
+
 keepFile = true(size(inputFiles));
 
 for k = 1:numel(inputFiles)
@@ -114,7 +118,8 @@ for k = 1:numel(inputFiles)
     currentPath = fullfile( ...
         inputFiles(k).folder, inputFiles(k).name);
 
-    if startsWith(currentPath, outputRoot, 'IgnoreCase', true)
+    if strcmpi(inputFiles(k).folder, outputRoot) || ...
+            startsWith(currentPath, outputPrefix, 'IgnoreCase', true)
         keepFile(k) = false;
     end
 end
@@ -284,7 +289,9 @@ for fileIdx = 1:nFiles
         % without constructing the complete zeros array in RAM.
         % ---------------------------------------------------------
 
+        created_output = false;
         m_out = matfile(output_mat_path, 'Writable', true);
+        created_output = true;
 
         m_out.Mpr(rows, cols, total_slices) = single(0);
 
@@ -418,6 +425,17 @@ for fileIdx = 1:nFiles
 
         fprintf(2, '\nFAILED:\n%s\n', input_path);
         fprintf(2, 'Reason: %s\n\n', ME.message);
+
+        % Remove incomplete/preallocated output created during this run so future runs do not skip it
+        if exist('m_out', 'var')
+            clear m_out;
+        end
+        if exist('created_output', 'var') && created_output && exist('output_mat_path', 'var') && exist(output_mat_path, 'file')
+            try
+                delete(output_mat_path);
+            catch
+            end
+        end
 
         % Continue to next dataset rather than terminating the batch
 

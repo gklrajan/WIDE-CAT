@@ -1,5 +1,7 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%
-roi_masks = roi_masks; % Set this if you want consistent ROIs across all deconv methods
+if ~exist('roi_masks', 'var')
+    roi_masks = []; % Define ROIs on the first method and reuse across all deconv methods
+end
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 % Define raw stack (noisy data)
@@ -24,8 +26,8 @@ for i = 1:length(deconvStacks)
     
     fprintf('Processing: %s\n', deconvStack);
     
-    % Run quantitative analysis
-    analyze_deconvolution_dff(rawStack, deconvStack, volume_range, slices_per_vol, roi_masks);
+    % Run quantitative analysis and preserve ROI masks for subsequent methods
+    roi_masks = analyze_deconvolution_dff(rawStack, deconvStack, volume_range, slices_per_vol, roi_masks);
     
     % Save example stacks
     get_tiff_examples(rawStack, deconvStack, 20, slices_per_vol);

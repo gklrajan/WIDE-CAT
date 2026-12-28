@@ -5,6 +5,7 @@ function filtered_stack = apply_bilateral_filter(mat_obj, rows, cols, total_slic
     filtered_stack = zeros(rows, cols, total_slices, 'single');
     parfor i = 1:total_slices
         slice = mat_obj.stack(:,:,i);
-        filtered_stack(:,:,i) = imbilatfilt(slice, intensity_sigma, spatial_sigma);
+        % imbilatfilt expects range variance (degreeOfSmoothing = intensity_sigma^2)
+        filtered_stack(:,:,i) = imbilatfilt(slice, intensity_sigma^2, spatial_sigma);
     end
 end

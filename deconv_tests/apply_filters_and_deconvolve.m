@@ -26,11 +26,10 @@ function apply_filters_and_deconvolve(matfile_path, psf_path, num_iterations, pa
 
     [rows, cols, total_slices] = size(mat_obj, 'stack');
 
-    % Load and normalize PSF
+    % Load and normalize PSF (do not pad PSF; deconvlucy zero-pads/centers via psf2otf)
     fprintf('Loading PSF...\n');
     psf = load_tiff_stack(psf_path);
     psf = psf / sum(psf(:)); % Normalize PSF
-    psf = padarray(psf, [pad_size, pad_size, 0], 'symmetric', 'both'); % Pad PSF
 
     % Extract raw stack into memory
     fprintf('Extracting raw stack into memory...\n');
@@ -52,7 +51,7 @@ function apply_filters_and_deconvolve(matfile_path, psf_path, num_iterations, pa
     deconv_raw = perform_rl_deconvolution(raw_stack, psf, num_iterations, pad_size, slices_per_vol);
     deconv_gaussian = perform_rl_deconvolution(gaussian_stack, psf, num_iterations, pad_size, slices_per_vol);
     deconv_median = perform_rl_deconvolution(median_stack, psf, num_iterations, pad_size, slices_per_vol);
-    deconv_bandpass = perform_rl_deconvolution(bandpass_stack, psf, num_iterations, pad_size, slices_per_vol);
+    deconv_bandpass = perform_rl_deconvolution(max(bandpass_stack, 0), psf, num_iterations, pad_size, slices_per_vol);
     deconv_bilateral = perform_rl_deconvolution(bilateral_stack, psf, num_iterations, pad_size, slices_per_vol);
     %deconv_wavelet = perform_rl_deconvolution(wavelet_stack, psf, num_iterations, pad_size, slices_per_vol);
 

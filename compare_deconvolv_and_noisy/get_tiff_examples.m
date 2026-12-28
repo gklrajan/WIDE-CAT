@@ -68,23 +68,26 @@ function save_time_series_as_tif(noisy_stack, deconv_stack, volume_idx, slices_p
     noisy_filename = fullfile(qc_folder, 'noisy_time_series.tif');
     deconv_filename = fullfile(qc_folder, 'deconvolved_time_series.tif');
 
-    % Extract time series from z=20 over 50 frames
-    start_frame = max(1, (volume_idx - 1) * slices_per_vol - 49);
-    end_frame = (volume_idx - 1) * slices_per_vol;
+    % Extract 50-volume time series at z=20 (stepping by slices_per_vol)
+    z_slice = min(20, slices_per_vol);
+    start_vol = max(1, volume_idx - 49);
+    first_written = false;
 
-    for t = start_frame:end_frame
+    for vol = start_vol:volume_idx
+        frame_idx = (vol - 1) * slices_per_vol + z_slice;
         % Ensure we don't exceed matrix bounds
-        if t > size(noisy_stack, 3)
+        if frame_idx > size(noisy_stack, 3)
             break;
         end
 
-        noisy_frame = noisy_stack(:, :, t);
-        deconv_frame = deconv_stack(:, :, t);
+        noisy_frame = noisy_stack(:, :, frame_idx);
+        deconv_frame = deconv_stack(:, :, frame_idx);
 
-        % Save noisy stack
-        if t == start_frame
+        % Save stacks
+        if ~first_written
             imwrite(mat2gray(noisy_frame), noisy_filename, 'Compression', 'none');
             imwrite(mat2gray(deconv_frame), deconv_filename, 'Compression', 'none');
+            first_written = true;
         else
             imwrite(mat2gray(noisy_frame), noisy_filename, 'WriteMode', 'append', 'Compression', 'none');
             imwrite(mat2gray(deconv_frame), deconv_filename, 'WriteMode', 'append', 'Compression', 'none');

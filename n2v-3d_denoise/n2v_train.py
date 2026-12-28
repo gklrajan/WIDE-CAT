@@ -70,13 +70,27 @@ if 'Z' in args.dims:
     pshape=(args.patchSizeZ, args.patchSizeXY, args.patchSizeXY)
 
 print(pshape)
-patches = datagen.generate_patches_from_list(imgs[:1], shape=pshape, augment=(not args.noAugment))
+# Extract non-overlapping patches from ALL loaded images BEFORE augmenting to avoid train/val leakage
+patches = datagen.generate_patches_from_list(imgs, shape=pshape, augment=False)
+if len(patches) < 2:
+    raise ValueError(f"Need at least 2 patches to split train/validation, got {len(patches)}.")
 
-# The patches are non-overlapping, so we can split them into train and validation data.
-frac= int( (len(patches))*float(args.validationFraction)/100.0)
-print("total no. of patches: "+str(len(patches)) + "\ttraining patches: "+str(len(patches)-frac)+"\tvalidation patches: "+str(frac))
+rng = np.random.default_rng(42)
+perm = rng.permutation(len(patches))
+patches = patches[perm]
+
+frac = max(1, min(len(patches) - 1, int(round(len(patches) * float(args.validationFraction) / 100.0))))
 X = patches[frac:]
 X_val = patches[:frac]
+
+if not args.noAugment:
+    X = datagen.augment_patches(X)
+
+print(
+    "total raw patches: " + str(len(patches))
+    + "\ttraining patches (post-augment): " + str(len(X))
+    + "\tvalidation patches: " + str(len(X_val))
+)
 
 
 

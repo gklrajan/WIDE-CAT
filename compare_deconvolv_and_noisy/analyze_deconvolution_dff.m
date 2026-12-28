@@ -63,7 +63,8 @@ function [df_f_values, dynamic_range_values, per_roi_stats, per_roi_dynamic_rang
         temp_dff = nan(num_rois, 2);
         temp_dynamic_range = nan(num_rois, 2);
 
-        slice_idx = 20 + (t - 1) * slices_per_vol;
+        vol = volume_range(t);
+        slice_idx = 20 + (vol - 1) * slices_per_vol;
         if slice_idx > size(noisy_stack, 3)
             continue;
         end
@@ -71,21 +72,33 @@ function [df_f_values, dynamic_range_values, per_roi_stats, per_roi_dynamic_rang
         noisy_slice = noisy_stack(:, :, slice_idx);
         deconv_slice = deconv_stack(:, :, slice_idx);
 
+        % Rolling baseline window across preceding volumes at z = 20
+        vol_win = max(1, vol - 50):vol;
+        win_slices = 20 + (vol_win - 1) * slices_per_vol;
+        win_slices = win_slices(win_slices <= size(noisy_stack, 3));
+        noisy_win = noisy_stack(:, :, win_slices);
+        deconv_win = deconv_stack(:, :, win_slices);
+        n_win = numel(win_slices);
+
         for r = 1:num_rois
             roi_mask = roi_masks{r};
+            roi_mask_3d = repmat(roi_mask, 1, 1, n_win);
 
             % Compute signal within ROI
             F_t_noisy = nanmean(noisy_slice(roi_mask), 'all');
             F_t_deconv = nanmean(deconv_slice(roi_mask), 'all');
 
-            % Compute rolling baseline
-            start_idx = max(1, t - 50);
-            baseline_noisy = nanmean(noisy_stack(:, :, start_idx:t), 'all');
-            baseline_deconv = nanmean(deconv_stack(:, :, start_idx:t), 'all');
+            % Compute rolling baseline over ROI pixels across preceding volumes at z = 20
+            baseline_noisy = nanmean(noisy_win(roi_mask_3d), 'all');
+            baseline_deconv = nanmean(deconv_win(roi_mask_3d), 'all');
 
             % Compute dF/F
-            temp_dff(r, 1) = (F_t_noisy - baseline_noisy) / baseline_noisy;
-            temp_dff(r, 2) = (F_t_deconv - baseline_deconv) / baseline_deconv;
+            if isfinite(baseline_noisy) && baseline_noisy ~= 0
+                temp_dff(r, 1) = (F_t_noisy - baseline_noisy) / baseline_noisy;
+            end
+            if isfinite(baseline_deconv) && baseline_deconv ~= 0
+                temp_dff(r, 2) = (F_t_deconv - baseline_deconv) / baseline_deconv;
+            end
 
             % Compute dynamic range
             temp_dynamic_range(r, 1) = max(noisy_slice(roi_mask), [], 'all') - min(noisy_slice(roi_mask), [], 'all');
@@ -130,12 +143,13 @@ function save_metrics_and_plots(df_f_values, laplacian_values, dynamic_range_val
     sem_dff_deconv = std(df_f_values(:,:,2), 0, 2, 'omitnan') / sqrt(size(df_f_values, 2));
 
     % Mean dF/F Plot
+    vr = volume_range(:);
     figure;
     hold on;
-    fill([volume_range, fliplr(volume_range)], [mean_dff_noisy - sem_dff_noisy; flipud(mean_dff_noisy + sem_dff_noisy)], 'r', 'FaceAlpha', 0.3, 'EdgeColor', 'none');
-    plot(volume_range, mean_dff_noisy, 'r', 'LineWidth', 2);
-    fill([volume_range, fliplr(volume_range)], [mean_dff_deconv - sem_dff_deconv; flipud(mean_dff_deconv + sem_dff_deconv)], 'b', 'FaceAlpha', 0.3, 'EdgeColor', 'none');
-    plot(volume_range, mean_dff_deconv, 'b', 'LineWidth', 2);
+    fill([vr; flipud(vr)], [mean_dff_noisy - sem_dff_noisy; flipud(mean_dff_noisy + sem_dff_noisy)], 'r', 'FaceAlpha', 0.3, 'EdgeColor', 'none');
+    plot(vr, mean_dff_noisy, 'r', 'LineWidth', 2);
+    fill([vr; flipud(vr)], [mean_dff_deconv - sem_dff_deconv; flipud(mean_dff_deconv + sem_dff_deconv)], 'b', 'FaceAlpha', 0.3, 'EdgeColor', 'none');
+    plot(vr, mean_dff_deconv, 'b', 'LineWidth', 2);
     xlabel('Volume');
     ylabel('dF/F');
     title('Mean dF/F Over Time with SEM');
@@ -167,10 +181,12 @@ function save_metrics_and_plots(df_f_values, laplacian_values, dynamic_range_val
     hold off;
     saveas(gcf, fullfile(output_folder, 'laplacian_variance.png'));
 
-    % Per-ROI Mean Intensity Subplots (2x5)
+    % Per-ROI Mean Intensity Subplots (dynamic grid for any num_rois)
+    ncols = min(5, max(1, num_rois));
+    nrows = ceil(max(1, num_rois) / ncols);
     figure;
     for r = 1:num_rois
-        subplot(2, 5, r);
+        subplot(nrows, ncols, r);
         plot(volume_range, squeeze(per_roi_stats(:, r, 1)), 'r', 'LineWidth', 2);
         hold on;
         plot(volume_range, squeeze(per_roi_stats(:, r, 2)), 'b', 'LineWidth', 2);
@@ -179,10 +195,10 @@ function save_metrics_and_plots(df_f_values, laplacian_values, dynamic_range_val
     end
     saveas(gcf, fullfile(output_folder, 'per_roi_dff.png'));
 
-    % Per-ROI Dynamic Range Subplots (2x5)
+    % Per-ROI Dynamic Range Subplots (dynamic grid for any num_rois)
     figure;
     for r = 1:num_rois
-        subplot(2, 5, r);
+        subplot(nrows, ncols, r);
         plot(volume_range, squeeze(per_roi_dynamic_range(:, r, 1)), 'r', 'LineWidth', 2);
         hold on;
         plot(volume_range, squeeze(per_roi_dynamic_range(:, r, 2)), 'b', 'LineWidth', 2);
