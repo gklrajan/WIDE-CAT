@@ -180,7 +180,8 @@ for g = 1:nGroups
         D2  = load(fullfile(dfF_dir,'dff_signals.mat'));
         dff = D2.dff;
         if ndims(dff) == 3
-            dff = permute(dff,[2 1 3]);
+            % Match Z02_cluster_and_phase_shifted.m ordering: tile fastest, Z slowest
+            dff = permute(dff,[2 3 1]);
             dff = reshape(dff, size(dff,1), []);
         end
         dff  = single(dff);
@@ -318,19 +319,18 @@ for g = 1:nGroups
         vpx = ~isnan(xy_depth);
         if any(vpx(:))
             % Normalise depth to 0-1 for colormap indexing
-            nm = min(max((xy_depth - d_lo) / (d_hi - d_lo), 0), 1);
+            nm = min(max((xy_depth - d_lo) / max(d_hi - d_lo, eps), 0), 1);
             nm(~vpx) = 0;
 
+            al = double(vpx);
             if exist('imgaussfilt','file') && DISP_BLUR > 0
-                nm = imgaussfilt(nm, DISP_BLUR);
-                nm = min(max(nm, 0), 1);
-            end
-
-            al = single(vpx);
-            if exist('imgaussfilt','file')
                 al = imgaussfilt(al, DISP_BLUR);
+                nm = imgaussfilt(nm, DISP_BLUR) ./ max(al, eps);
+                nm(al <= eps) = 0;
+                nm = min(max(nm, 0), 1);
                 al = min(max(al, 0), 1);
             end
+            al = single(al);
 
             % Hard brain-mask clip — AFTER blur
             if ~isempty(bm) && isequal(size(bm), [H W])
@@ -338,7 +338,7 @@ for g = 1:nGroups
                 al(~bm) = 0;
             end
 
-            im_i = uint8(nm * 255) + 1;
+            im_i = round(nm * 255) + 1;
             rgb  = zeros(H, W, 3, 'single');
             for ch = 1:3
                 rgb(:,:,ch) = reshape(single(CMAP_DEPTH(im_i(:), ch)), H, W);
@@ -731,11 +731,11 @@ function mkcb_depth(f, fw, fh, cx, cy, cw, ch, cmap, z_max_um, ...
     yticklabels(ax, {'0', sprintf('%d', round(z_max_um/2)), ...
                      sprintf('%d um', round(z_max_um))});
     ylabel(ax, 'Depth', 'FontSize',fs_lbl, 'FontName',font, 'Color',[0 0 0]);
-    % Dorsal / ventral annotations
-    text(ax, 2.0, 0.02, 'dorsal', 'Units','normalized', ...
+    % Dorsal / ventral annotations (normalized Y=1 is top/dorsal, Y=0 is bottom/ventral)
+    text(ax, 2.0, 0.98, 'dorsal', 'Units','normalized', ...
         'FontSize',fs_tick-0.5, 'FontName',font, 'Color',[0.45 0.45 0.45], ...
         'HorizontalAlignment','left', 'VerticalAlignment','top');
-    text(ax, 2.0, 0.98, 'ventral', 'Units','normalized', ...
+    text(ax, 2.0, 0.02, 'ventral', 'Units','normalized', ...
         'FontSize',fs_tick-0.5, 'FontName',font, 'Color',[0.45 0.45 0.45], ...
         'HorizontalAlignment','left', 'VerticalAlignment','bottom');
 end

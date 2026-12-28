@@ -1436,6 +1436,8 @@ try:
                     desired_stimulus_on
                 )
 
+                display_change_requested.clear()
+
 
             # Only redraw when necessary.
 
@@ -1481,9 +1483,6 @@ try:
                         "GRAY BACKGROUND"
 
                     )
-
-
-            display_change_requested.clear()
 
 
         # ----------------------------------------------------

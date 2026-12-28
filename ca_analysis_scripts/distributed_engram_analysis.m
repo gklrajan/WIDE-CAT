@@ -15,7 +15,9 @@ dff_signals = dff_signals(:,:,:);
 
 %%
 % Flatten into [voxels x time] and build mapping
-all_voxels = reshape(dff_signals, [num_slices * num_rois, num_volumes]);
+% Permute [num_slices, num_volumes, num_rois] -> [num_rois, num_slices, num_volumes]
+% so column-major row idx = (z - 1) * num_rois + r matches voxel_index_map
+all_voxels = reshape(permute(dff_signals, [3, 1, 2]), [num_slices * num_rois, num_volumes]);
 voxel_index_map = zeros(num_slices * num_rois, 2); % [slice, roi]
 for z = 1:num_slices
     for r = 1:num_rois
@@ -37,18 +39,19 @@ fprintf('Retained %d of %d voxels (%.2f%%) for correlation analysis.\n', ...
     sum(valid_voxel_mask), length(valid_voxel_mask), 100*mean(valid_voxel_mask));
 
 %%
-% Define stimulus vs non-stim periods
-
-stim_onsets = unique(stim_periods_per_slice(:, 2));
+% Define stimulus vs non-stim periods (filter by column 4 == 1)
+active_vols = unique(stim_periods_per_slice(stim_periods_per_slice(:, 4) == 1, 2));
+active_vols = active_vols(active_vols >= 1 & active_vols <= num_volumes);
 stim_period = false(1, num_volumes);
-nonstim_period = false(1, num_volumes);
+stim_period(active_vols) = true;
 
+stim_onsets = find(diff([false, stim_period]) == 1);
+nonstim_period = false(1, num_volumes);
 for i = 1:length(stim_onsets)
-    stim_range = stim_onsets(i):min(stim_onsets(i)+5, num_volumes);  % 6 volume stim period
-    stim_period(stim_range) = true;
     pre_stim_range = max(stim_onsets(i)-6, 1):stim_onsets(i)-1;      % 6 volume pre-stim
     nonstim_period(pre_stim_range) = true;
 end
+nonstim_period(stim_period) = false;
 
 %%
 % Compute Correlation Matrices

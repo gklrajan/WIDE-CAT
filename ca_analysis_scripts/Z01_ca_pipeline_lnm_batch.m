@@ -58,7 +58,6 @@ for i = 1:numel(subdirs)
         fprintf('Skipping %s (dfF exists)\n', subn);
         continue;
     end
-    mkdir(dfF_dir);
     fprintf('\n=== Processing %s ===\n', subn);
     
     % Locate .mat
@@ -77,6 +76,7 @@ for i = 1:numel(subdirs)
         warning('Z = %d not divisible by %d -> skipping %s', Z, frames_per_volume, subn);
         continue;
     end
+    mkdir(dfF_dir);
     n_volumes = Z / frames_per_volume;
 
     %% Step 1: Compute and save mean volume
@@ -135,7 +135,7 @@ for i = 1:numel(subdirs)
 
     %% Step 9: Visualization (optional)
     try
-        create_dff_max_projection(dff, hex_rois, 1:frames_per_volume*2);
+        create_dff_max_projection(dff, hex_rois, 1:min(frames_per_volume*2, size(dff,2)));
         plot_dff_raster_with_stim(dff, stim_periods_per_slice, ...
             1:frames_per_volume, 1:size(dff,2));
     catch

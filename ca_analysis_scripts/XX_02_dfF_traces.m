@@ -106,7 +106,8 @@ for g = 1:nGroups
         D2  = load(fullfile(dfF_dir,'dff_signals.mat'));
         dff = D2.dff;
         if ndims(dff)==3
-            dff = permute(dff,[2 1 3]);
+            % Match Z02_cluster_and_phase_shifted.m ordering: tile fastest, Z slowest
+            dff = permute(dff,[2 3 1]);
             dff = reshape(dff, size(dff,1),[]);
         end
         dff  = single(dff);

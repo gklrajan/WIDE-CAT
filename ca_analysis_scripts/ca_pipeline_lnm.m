@@ -45,7 +45,15 @@ batch_size = 40; % Number of ROIs processed per batch (adjust if needed)
 %% Step 1: Load metadata from MAT file
 fprintf('Loading stack metadata...\n');
 m = matfile(mat_path, 'Writable', false); % Open MAT file for efficient reading
-total_slices = size(m, 'stack', 3);  % Get total Z slices
+mat_vars = who(m);
+if ismember('Mpr', mat_vars)
+    stack_var = 'Mpr';
+elseif ismember('stack', mat_vars)
+    stack_var = 'stack';
+else
+    error('Expected variable "Mpr" or "stack" in %s.', mat_path);
+end
+total_slices = size(m, stack_var, 3);  % Get total Z slices
 n_volumes = total_slices / frames_per_volume;  % Compute number of volumes
 fprintf('Auto-detected %d volumes in the dataset.\n', n_volumes);
 
@@ -55,7 +63,7 @@ stim_periods_per_slice = compute_stim_timing(n_volumes, stim_start_volume, stim_
 %tone_periods=compute_pure_tone_stim(n_volumes,frames_per_volume,slice_acquisition_time);
 %% Step 2: Select a large background ROI
 fprintf('Selecting background ROI...\n');
-bg_mask = select_background_mask(m.stack(:,:,1)); % Select background ROI
+bg_mask = select_background_mask(m.(stack_var)(:,:,1)); % Select background ROI
 
 %% Step 3: Extract background signal over time
 fprintf('Extracting background signal from selected ROI...\n');

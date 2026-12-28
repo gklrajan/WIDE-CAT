@@ -22,16 +22,16 @@ function dff_signals = calculate_dff_rolling(corrected_roi_signals, window_size)
     for s = 1:num_slices
         fprintf('Processing Slice %d/%d...\n', s, num_slices);
         
-        % Extract signals for this slice
-        signals = squeeze(corrected_roi_signals(s, :, :)); % Shape: [num_volumes, num_rois]
+        % Extract signals for this slice (preserve [num_volumes, num_rois] even for singleton dims)
+        signals = reshape(corrected_roi_signals(s, :, :), [num_volumes, num_rois]);
         signals = max(signals, 1e-3); % Prevent negative fluorescence values
 
         % Initialize rolling baseline (use single precision for memory efficiency)
         rolling_baseline = zeros(num_volumes, num_rois, 'single');
 
-        % Compute rolling baseline using a moving median
+        % Compute rolling baseline using a moving median of at most window_size frames
         for t = 1:num_volumes
-            start_idx = max(1, t - window_size);
+            start_idx = max(1, t - window_size + 1);
             rolling_baseline(t, :) = nanmedian(signals(start_idx:t, :), 1);
         end
 

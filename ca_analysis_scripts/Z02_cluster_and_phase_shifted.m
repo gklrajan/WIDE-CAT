@@ -137,7 +137,9 @@ for dataset_idx = 1:numel(subdirs)
     hex_rois = R.hex_rois;
 
     if ndims(dff)==3
-        dff = permute(dff,[2,1,3]);
+        % Permute [N_Z, nT, N_ROIS] -> [nT, N_ROIS, N_Z] so column-major reshape
+        % matches flatten_rois(hex_rois) and z_plane = ceil(v/N_ROIS), t_idx = mod(v-1,N_ROIS)+1
+        dff = permute(dff,[2,3,1]);
         dff = reshape(dff, size(dff,1), []);
     end
     dff = single(dff);
@@ -219,8 +221,8 @@ for dataset_idx = 1:numel(subdirs)
         cy_um(v) = mean(rr)*PX_SIZE_UM;
         cz_um(v) = (z_plane-1)*Z_STEP_UM;
     end
-    valid_coords = isfinite(cx_um) & isfinite(cy_um) & isfinite(cz_um);
-    fprintf('  Valid centroids: %d/%d\n', sum(valid_coords), nVox);
+    valid_coords = isfinite(cx_um) & isfinite(cy_um) & isfinite(cz_um) & all(isfinite(dff), 1)';
+    fprintf('  Valid centroids (with finite traces): %d/%d\n', sum(valid_coords), nVox);
     if ~any(valid_coords)
         fprintf('  No voxels have valid spatial coordinates. SKIP.\n');
         continue;
@@ -249,10 +251,13 @@ for dataset_idx = 1:numel(subdirs)
 
     scoreObs = score_voxels_by_trials(double(dff), idx_base_mat, ...
         idx_post_mat, nTrials, nVox, scoreAgg_c, trialAgg_c);
-    scoreObs(~isfinite(scoreObs)) = -inf;
+    scoreObs(~isfinite(scoreObs) | ~valid_coords(:)') = -inf;
 
     %% ── Precompute FFT once ──────────────────────────────────────────────
-    dff_fft = fft(double(dff), [], 1);
+    dff_for_fft = double(dff);
+    dff_for_fft(:, ~valid_coords) = 0;
+    dff_fft = fft(dff_for_fft, [], 1);
+    clear dff_for_fft;
 
     if mod(nT,2)==0
         freeBins = uint32(2 : nT/2);

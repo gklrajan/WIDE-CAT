@@ -27,17 +27,15 @@ tau = 1.0; % Decay time constant for GCaMP6s
 time_period = 1.9; % Time (s) for 1 full volume acquisition
 fs = round(1 / time_period, 2);
 
-% Extract stimulus timing
+% Extract stimulus timing (filter by column 4 == 1 for active stimulus volumes)
 time_vector = stim_periods_per_slice(:, 3);  % Acquisition time per slice
-stim_onset_vols = unique(stim_periods_per_slice(:, 2));
+stim_active_vols = unique(stim_periods_per_slice(stim_periods_per_slice(:, 4) == 1, 2));
 
 % Create full stimulus vector of length num_volumes
 [num_slices, num_volumes, num_rois] = size(dff_signals);
 stim_vector_full = zeros(num_volumes, 1);
-for v = 1:length(stim_onset_vols)
-    idx = stim_onset_vols(v);
-    stim_vector_full(idx:min(idx+5, num_volumes)) = 1;
-end
+stim_active_vols = stim_active_vols(stim_active_vols >= 1 & stim_active_vols <= num_volumes);
+stim_vector_full(stim_active_vols) = 1;
 
 %% Generate Calcium-Modeled Stimulus Regressors
 fprintf('Generating calcium-modeled stimulus regressor...\n');
@@ -58,16 +56,16 @@ glm_results = struct();
 significant_rois = cell(num_slices, 1); % Store ROIs with significant regression
 
 for slice_idx = 1:num_slices
-    Y = squeeze(dff_signals(slice_idx, :, :)); % Extract dF/F signals for this slice (Volumes x ROIs)
+    Y = reshape(dff_signals(slice_idx, :, :), [num_volumes, num_rois]); % Extract dF/F signals for this slice (Volumes x ROIs)
     X = [ones(num_volumes, 1), stim_regressor_full]; % Design matrix (Intercept + Stimulus Regressor)
 
     beta_values = nan(num_rois, 2); % Store betas (intercept, stim)
-    p_values = nan(num_rois, 2); % Store p-values
+    p_values = nan(num_rois, 2); % Store p-values (col 2 = model/slope F-test p-value)
 
     for roi = 1:num_rois
         [b, ~, ~, ~, stats] = regress(Y(:, roi), X);
         beta_values(roi, :) = b;
-        p_values(roi, :) = stats(3);
+        p_values(roi, 2) = stats(3);
     end
 
     % Store results
@@ -119,11 +117,11 @@ cmap = jet(num_slices);
 
 % Populate the projection using ROI masks
 for r = 1:num_rois
-    roi_mask = hex_rois{1}{r}; 
     roi_intensity = max_intensity_per_roi(r);
     roi_depth = max_depth_per_roi(r);
 
-    if roi_depth > 0
+    if roi_depth > 0 && r <= numel(hex_rois{roi_depth})
+        roi_mask = hex_rois{roi_depth}{r};
         color = cmap(roi_depth, :);
         for c = 1:3
             depth_coded_projection(:,:,c) = max(depth_coded_projection(:,:,c), color(c) * roi_mask * abs(roi_intensity));

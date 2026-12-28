@@ -1,6 +1,11 @@
 function stim_slices = compute_stim_timing( ...
     n_volumes, stim_start, stim_repeat_vol, stim_duration, ...
-    slices_per_volume, slice_acquisition_time)
+    slices_per_volume, slice_acquisition_time, inter_volume_delay)
+
+    % Optional 7th argument: inter_volume_delay (seconds, e.g. flyback_hold + reset_hold = 0.050 s)
+    if nargin < 7 || isempty(inter_volume_delay)
+        inter_volume_delay = 0;
+    end
 
     % Columns:
     % 1 = slice number within volume
@@ -10,6 +15,7 @@ function stim_slices = compute_stim_timing( ...
 
     total_slices = n_volumes * slices_per_volume;
     stim_slices = zeros(total_slices, 4);
+    volume_period = slices_per_volume * slice_acquisition_time + inter_volume_delay;
 
     for volume_idx = 1:n_volumes
 
@@ -31,7 +37,8 @@ function stim_slices = compute_stim_timing( ...
                 (volume_idx - 1) * slices_per_volume + slice_idx;
 
             slice_time = ...
-                (global_slice - 1) * slice_acquisition_time;
+                (volume_idx - 1) * volume_period + ...
+                (slice_idx - 1) * slice_acquisition_time;
 
             stim_slices(global_slice,:) = [ ...
                 slice_idx, ...

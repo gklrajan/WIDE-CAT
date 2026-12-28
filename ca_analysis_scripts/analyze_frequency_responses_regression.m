@@ -69,10 +69,11 @@ function analyze_frequency_responses_regression(...
             continue;
         end
 
-        % Stimulus regressor
+        % Stimulus regressor (causal convolution to preserve post-onset GCaMP kinetics)
         stim = zeros(nVols,1);
         stim(vols) = 1;
-        reg = conv(stim, kernel, 'same');
+        reg = conv(stim, kernel, 'full');
+        reg = reg(1:nVols);
 
         % Regression for each slice-by-slice ROI
         X = [ones(nVols,1), reg];       % [nVols × 2]

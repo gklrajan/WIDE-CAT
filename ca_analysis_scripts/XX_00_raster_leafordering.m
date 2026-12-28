@@ -65,9 +65,9 @@ for dataset_idx = 1:numel(subdirs)
     A   = load(dff_path);
     dff = A.dff;
 
-    % Reshape to [nT x nVox]
+    % Reshape to [nT x nVox] (match Z02_cluster_and_phase_shifted.m: tile fastest, Z slowest)
     if ndims(dff) == 3
-        dff = permute(dff, [2,1,3]);
+        dff = permute(dff, [2,3,1]);
         dff = reshape(dff, size(dff,1), []);
     end
     dff = single(dff);
@@ -102,15 +102,22 @@ for dataset_idx = 1:numel(subdirs)
     fprintf('  Z-scoring...\n');
     mu  = mean(dff, 1, 'omitnan');
     sg  = std(dff,  0, 1, 'omitnan');
-    sg(sg < eps) = 1;
+    valid_vox = isfinite(mu) & isfinite(sg) & (sg >= eps) & all(isfinite(dff), 1);
+    dff   = dff(:, valid_vox);
+    mu    = mu(valid_vox);
+    sg    = sg(valid_vox);
+    nVox  = size(dff, 2);
+    if nVox < 2
+        fprintf('  SKIP %s — fewer than 2 valid non-constant voxels\n', subn); continue;
+    end
     dff_z = (dff - mu) ./ sg;
     dff_z = max(-ZSCORE_CLIP, min(ZSCORE_CLIP, dff_z));
 
     %% ── Hierarchical clustering + optimal leaf order ─────────────────────
     fprintf('  Clustering + optimal leaf order...\n');
-    D_corr     = pdist(dff_z', 'correlation');
-    Z_link     = linkage(D_corr, 'ward');
-    leaf_order = optimalleaforder(Z_link, D_corr);
+    D_euc      = pdist(dff_z', 'euclidean');
+    Z_link     = linkage(D_euc, 'ward');
+    leaf_order = optimalleaforder(Z_link, D_euc);
 
     % Reorder matrix: [nVox x nT] for imagesc
     dff_ordered = dff_z(:, leaf_order)';
