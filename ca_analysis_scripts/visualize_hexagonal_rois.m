@@ -2,10 +2,18 @@ function visualize_hexagonal_rois(matfile_path, hex_rois, batch_size)
     % Efficiently visualize hexagonal ROIs in small batches to avoid memory overflow
 
     mat_obj = matfile(matfile_path, 'Writable', false); % Open MAT file
-    dims = size(mat_obj, 'stack'); % Get full size
+    mat_vars = who(mat_obj);
+    if ismember('Mpr', mat_vars)
+        stack_var = 'Mpr';
+    elseif ismember('stack', mat_vars)
+        stack_var = 'stack';
+    else
+        error('Expected variable "Mpr" or "stack" in %s.', matfile_path);
+    end
+    dims = size(mat_obj, stack_var); % Get full size
     rows = dims(1);
     cols = dims(2);
-    num_slices = dims(3); % Get total slices
+    num_slices = min(dims(3), numel(hex_rois)); % Bound to available ROI planes
     
     if nargin < 3
         batch_size = 40; % Default batch size to avoid memory overload
@@ -21,23 +29,23 @@ function visualize_hexagonal_rois(matfile_path, hex_rois, batch_size)
 
         for i = 1:num_batch_slices
             z = batch_start + i - 1;
-            slice = mat_obj.stack(:, :, z); % Load slice from matfile
+            slice = mat_obj.(stack_var)(:, :, z); % Load slice from matfile
 
             if isempty(hex_rois{z})
                 rep_image_stack(:, :, 1, i) = mat2gray(slice); % Just show the slice
                 continue; % Skip if no ROIs for this slice
             end
 
-            % Create an overlay image for this slice
-            overlay = slice; % Original slice
-            roi_mask = false(rows, cols); % Aggregate ROI mask
+            % Create a double-precision overlay highlighting individual ROI perimeters
+            overlay = double(slice);
+            roi_mask = false(rows, cols); % Aggregate ROI boundary mask
 
             for roi = hex_rois{z}
-                roi_mask = roi_mask | roi{1}; % Combine all ROI masks for this slice
+                roi_mask = roi_mask | bwperim(roi{1}); % Keep hexagon outlines distinct
             end
 
-            % Highlight ROIs in the overlay
-            overlay(roi_mask) = max(overlay(:)) * 1.5; % Brighten ROI areas
+            % Highlight ROI boundaries in the overlay without integer saturation
+            overlay(roi_mask) = max(overlay(:)) * 1.5;
             rep_image_stack(:, :, 1, i) = mat2gray(overlay); % Normalize to [0, 1]
         end
 

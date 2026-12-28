@@ -15,11 +15,12 @@ function plot_dff_raster_with_stim(dff_signals, stim_slices, slice_indices, volu
         error('Invalid volume range. Must be between 1 and %d.', num_volumes);
     end
 
-    % Collect all ROIs from specified slices
+    % Collect all ROIs from specified slices (preserve [numel(volume_range) x num_rois])
     dff_selected = [];
     for i = 1:length(slice_indices)
         slice_idx = slice_indices(i);
-        dff_selected = [dff_selected, squeeze(dff_signals(slice_idx, volume_range, :))];
+        slice_mat = reshape(dff_signals(slice_idx, volume_range, :), numel(volume_range), num_rois);
+        dff_selected = [dff_selected, slice_mat]; %#ok<AGROW>
     end
 
     % Z-score normalization per ROI (column-wise), then clip to [-2, 3]
@@ -31,22 +32,43 @@ function plot_dff_raster_with_stim(dff_signals, stim_slices, slice_indices, volu
     [~, sort_idx] = sort(std_values, 'descend');
     sorted_signals = zscore_signals(:, sort_idx);
 
-    % Extract stimulus onset times for selected slices
-    stim_times = stim_slices(ismember(stim_slices(:,1), slice_indices) & stim_slices(:,4) == 1, 3);
+    % Compute time (s) for each displayed volume so raster and stimulus overlays share the same X axis
+    vol_times = zeros(1, numel(volume_range));
+    for vi = 1:numel(volume_range)
+        v_mask = stim_slices(:, 2) == volume_range(vi) & ismember(stim_slices(:, 1), slice_indices);
+        if any(v_mask)
+            vol_times(vi) = min(stim_slices(v_mask, 3));
+        else
+            vol_times(vi) = volume_range(vi);
+        end
+    end
+    if numel(vol_times) > 1
+        vol_dt = median(diff(vol_times));
+    else
+        vol_dt = 1;
+    end
+
+    % Extract stimulus times restricted to displayed slices and volume_range
+    in_range = ismember(stim_slices(:, 1), slice_indices) & ...
+               ismember(stim_slices(:, 2), volume_range) & ...
+               stim_slices(:, 4) == 1;
+    stim_vols = unique(stim_slices(in_range, 2));
 
     % Plot
     figure('Position', [100, 100, 1000, 600]);
-    imagesc(sorted_signals');  % ROIs on Y-axis
+    imagesc(vol_times, 1:size(sorted_signals, 2), sorted_signals');  % ROIs on Y-axis
     colormap('hot');
     cbar = colorbar;
     ylabel(cbar, 'Z-scored dF/F (Clipped [-2, 3])', 'FontSize', 12, 'FontWeight', 'bold');
 
-    % Overlay stimulus events
+    % Overlay stimulus events aligned to vol_times
     hold on;
     y_limits = ylim;
-    for i = 1:length(stim_times)
-        x = stim_times(i);
-        fill([x x+0.05 x+0.05 x], [y_limits(1) y_limits(1) y_limits(2) y_limits(2)], ...
+    for i = 1:length(stim_vols)
+        vi = find(volume_range == stim_vols(i), 1);
+        if isempty(vi), continue; end
+        x = vol_times(vi);
+        fill([x x+vol_dt x+vol_dt x], [y_limits(1) y_limits(1) y_limits(2) y_limits(2)], ...
              [0.5, 0.5, 0.5], 'EdgeColor', 'none', 'FaceAlpha', 0.3);
     end
     hold off;

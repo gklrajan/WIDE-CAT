@@ -20,7 +20,7 @@ function create_dff_max_projection(dff_signals, hex_rois, volume_range)
 
     % Iterate through slices to compute max intensity and depth over selected volume range
     for s = 1:num_slices
-        dff_plane = squeeze(dff_signals(s, volume_range, :)); % Extract user-defined range
+        dff_plane = reshape(dff_signals(s, volume_range, :), numel(volume_range), num_rois); % Preserve 2D when numel(volume_range)==1
         current_max = max(dff_plane, [], 1); % Max dF/F per ROI in the selected time window
         update_mask = current_max > max_intensity_per_roi;
         max_intensity_per_roi(update_mask) = current_max(update_mask);
@@ -39,10 +39,13 @@ function create_dff_max_projection(dff_signals, hex_rois, volume_range)
 
     % Iterate over ROIs and apply blending
     for r = 1:num_rois
-        roi_mask = hex_rois{1}{r}; % ROI mask
         roi_intensity = max_intensity_per_roi(r);
         roi_depth = max_depth_per_roi(r);
-        roi_depth = max(1, min(size(cmap, 1), roi_depth)); % Ensure valid depth index
+        if roi_depth < 1 || roi_intensity <= 0 || r > numel(hex_rois{roi_depth})
+            continue;
+        end
+        roi_depth = min(size(cmap, 1), roi_depth); % Ensure valid depth index
+        roi_mask = hex_rois{roi_depth}{r}; % ROI mask at winning depth plane
 
         % RGB color from colormap
         color = cmap(roi_depth, :);

@@ -77,9 +77,9 @@ ylabel('Count');
 title(['Onset Correlation (' suffix ')']);
 
 % Subplot 5: Sustained correlation map (only top ROIs)
-subplot(2,3,5); hold on;
+subplot(2,3,5);
 proj = max(mean_vol,[],3);
-imagesc(mat2gray(proj)); colormap(gray); axis image off;
+image(repmat(mat2gray(proj), [1 1 3])); axis image off; axis ij; hold on;
 corr_map_sust = zeros(size(proj));
 if ~isempty(top_sust)
     roi_idx = 0;
@@ -104,16 +104,16 @@ if ~isempty(top_sust)
         h=imagesc(corr_map_sust); colormap(gca,jet); set(h,'AlphaData',corr_map_sust*0.8);
         colorbar;
     else
-        text(0.5,0.5,'No ROI map','HorizontalAlignment','center');
+        text(0.5,0.5,'No ROI map','Units','normalized','HorizontalAlignment','center');
     end
 else
-    text(0.5,0.5,'No ROIs above threshold','HorizontalAlignment','center');
+    text(0.5,0.5,'No ROIs above threshold','Units','normalized','HorizontalAlignment','center');
 end
 title(['Sustained Corr Map (' suffix ')']);
 
 % Subplot 6: Onset correlation map (only top ROIs)
-subplot(2,3,6); hold on;
-imagesc(mat2gray(proj)); colormap(gray); axis image off;
+subplot(2,3,6);
+image(repmat(mat2gray(proj), [1 1 3])); axis image off; axis ij; hold on;
 corr_map_onset = zeros(size(proj));
 if ~isempty(top_onset)
     roi_idx = 0;
@@ -138,10 +138,10 @@ if ~isempty(top_onset)
         h=imagesc(corr_map_onset); colormap(gca,hot); set(h,'AlphaData',corr_map_onset*0.8);
         colorbar;
     else
-        text(0.5,0.5,'No ROI map','HorizontalAlignment','center');
+        text(0.5,0.5,'No ROI map','Units','normalized','HorizontalAlignment','center');
     end
 else
-    text(0.5,0.5,'No ROIs above threshold','HorizontalAlignment','center');
+    text(0.5,0.5,'No ROIs above threshold','Units','normalized','HorizontalAlignment','center');
 end
 title(['Onset Corr Map (' suffix ')']);
 
