@@ -10,13 +10,13 @@
 
 ## Overview
 
-This repository contains code for conducting **volumetric widefield calcium imaging** synchronized with **sensory stimulation**, including **auditory** and **visual** modalities. The system uses a piezo-driven objective (via NI DAQ), TTL-triggered camera, and Pygame-based stimulus delivery to ensure precise alignment with image acquisition. An example time-lapse acquisition from a mid-layer (~100um deep in the brain tissue) of a volumetric whole brain stack from a larval fish is shown below:
+This repository contains code for conducting **volumetric widefield calcium imaging** synchronized with **sensory stimulation**, together with a portable preprocessing, signal-extraction, and voxel-level analysis pipeline. The acquisition system uses a piezo-driven objective (via NI DAQ), TTL-triggered camera, and Pygame-based stimulus delivery to keep visual stimulation synchronized with volumetric acquisition. An example time-lapse acquisition from a mid-layer (~100 µm deep in the brain tissue) of a volumetric whole-brain stack from a larval fish is shown below:
 
 <div align="center">
   <img src="sample/brain-sample.gif" alt="Sample Timelapse" width="300"/>
 </div>
 
-Once raw volumetric imaging data is acquired, it undergoes a series of preprocessing steps including dark noise correction, spatial binning, and motion correction. Depending on the downstream goals, the processed data is then used either for voxel-based calcium signal analysis (functional pipeline) or for structural enhancement via PSF-based deconvolution or dark-based optical sectioning (morphological pipeline).
+Once raw volumetric imaging data are acquired, the pipeline performs spatial binning and plane-wise rigid motion correction (NoRMCorre), 3D Richardson–Lucy deconvolution, circular-ROI voxel signal extraction, and downstream Python ΔF/F processing, split-block response evaluation, and common-phase 3D cluster-permutation testing.
 
 <div align="center">
   <img src="imgs/pipeline.png" alt="pipeline" width="600"/>
@@ -24,58 +24,77 @@ Once raw volumetric imaging data is acquired, it undergoes a series of preproces
 
 ---
 
-## Features
+## Pipeline Structure
 
-**WIDE-CAT is a low-cost, open-source, and highly flexible widefield imaging system designed for large-scale calcium analysis, capable of capturing activity across the entire larval brain.**
+1. **Acquisition (`acquisition_scripts/`)**
+   - `A01_zero.py` — resets piezo stage position.
+   - `A02_triggerScope_visualStim.py` — synchronized piezo z-stack acquisition, NI DAQ camera triggering (`PFI0`), and non-blocking Pygame visual stimulus presentation.
 
-1. **Acquisition**
-   (accessible under the 'acquisition_scripts' folder)
+2. **Preprocessing (`preprocess/`)**
+   - `Z01_preprocessPipeline_bin_sub_MC_.m` — 2×2 spatial binning and plane-wise rigid motion correction using vendored NoRMCorre (`utility/NoRMCorre-master/`), writing `*_motion_corrected.mat` and `*_motion_metrics.mat`.
+   - `Z02_rl_parDeconvol.m` — parallel 3D Richardson–Lucy deconvolution (`deconvlucy`) with symmetric XY padding and PSF validation, writing `*_rl_deconvolved.mat`.
 
-- Synchronized z-stack acquisition using a piezo-driven objective.
-- Camera triggering via NI DAQ (PFI output).
-- Acquisition parameters such as acquisition rate, stim presentation duration and inter-sttimulus interval can be directly modified in the script under `acquisition_scripts`.
+3. **Calcium Signal Extraction (`ca_analysis_scripts/`)**
+   - `Z01_ca_pipeline_lnm_batch.m` (with helpers `compute_stim_timing.m`, `segment_hexagonal_rois.m`, `extract_roi_signals_parallel.m`, `extract_bg_signal.m`, `subtract_background_from_signals.m`) — draws or loads brain and background masks, generates circular ROIs (`r = 7` px) per plane, extracts per-plane ROI and background traces, and saves `roi_signals_corrected.mat`, `hex_rois.mat`, `brain_mask.mat`, `bg_mask.mat`, `stim_slices.mat`, and `mean_volume.mat` inside each recording's `dfF/` folder.
 
-2. **Stimulus presentation**
-
-- Non-blocking stimulus presentation.
-- _Any_ visual or auditory stimulus can be presented. Current example is simply two visual stimuli (loaed as images) that alternate in their presentation.
-
-3. **Preprocessing**
-   (accessible under 'preprocess' folder; benefits from parallel processing)
-
-- Check `preprocess` for all preprocessing related steps- binning, dark image subtraction, motion correction, deconvolution. Main scripts are prefixed Z01 and Z02.
-- The default deconvolution comes with classical Richardson Lucy deconvolution with flexible padding. This script benefits from parallel processing.
-- A quality check pipeline is created to quickly benchmark newer denosing and deconvolution methods against the existing method. Check `deconv_tests` and `compare_deconvolv_and_noisy` for this.
-
-4. **Calcium activity analysis**
-   ((accessible under 'ca_analysis_scripts' folder); benefits from parallel processing)
-
-- The main scripts are prefixed as Z01 and Z02. The folder also contains various other functions that the main scripts rely on.
-- Hexagonal ROI handling with flexible voxel sizing.
-- Cluster-based permutation analysis (an fMRI-like approach).
+4. **Downstream ΔF/F & 3D Cluster Analysis (`ca_analysis_scripts/`)**
+   - `widecat_io.py` — loads MATLAB v7 / v7.3 extraction outputs, reconstructs pre-subtraction fluorescence in explicit `(volumes, planes, rois)` layout, computes native 3D voxel centroids (`xyz_um`), and extracts scheduled stimulus onsets.
+   - `widecat_stats.py` — computes signed ΔF/F₀ (%) relative to time-median pre-subtraction fluorescence, centered moving-mean detrending, plane-wise motion and background nuisance regression, per-plane interior-voxel median subtraction, split-block held-out cross-validation, and Parseval-identity common-phase 3D cluster-permutation testing.
+   - `run_widecat_analysis.py` — standalone CLI to run the full downstream analysis on any extracted `dfF/` recording directory.
 
 ---
 
-## Requirements
+## Usage
 
-- **For acquisition**:
-  `cd` to `acquisition_scripts` and install Python dependencies:
+### MATLAB Preprocessing & Signal Extraction
 
-```bash
-pip install requirements.txt
+Requires MATLAB with the Image Processing and Parallel Computing Toolboxes. Run from the repository root with your own input and output directories:
+
+```matlab
+addpath(fullfile(pwd, 'preprocess'), fullfile(pwd, 'ca_analysis_scripts'));
+
+% 1. Spatial binning and plane-wise rigid motion correction
+Z01_preprocessPipeline_bin_sub_MC_('path/to/raw_recordings', 'path/to/motion_corrected');
+
+% 2. 3D Richardson-Lucy deconvolution (supply your calibrated PSF TIFF)
+Z02_rl_parDeconvol('path/to/motion_corrected', 'path/to/rl_deconvolved', 'path/to/psf.tif');
+
+% 3. Brain/background mask selection and per-plane ROI signal extraction
+%    Pass a single argument for interactive mask drawing, or pass an optional
+%    second argument pointing to saved <recording>/dfF/{brain_mask,bg_mask}.mat files.
+Z01_ca_pipeline_lnm_batch('path/to/rl_deconvolved');
 ```
 
-- **For preprocessing and calcium analysis**:
-  add the utility folder to your MATLAB path.
+### Python Downstream Analysis
 
-- **For dark-based optical sectioning**:
-  clone and use this repository (see references below): https://github.com/Cao-ruijie/Dark-sectioning
+Install analysis dependencies from the repository root:
 
-Note:
-If your dataset can benefit from DeepCAD-RT or N2V denoising, check out the methods directly at the below links, train a model on your dataset and integrate it in your version of the pipeline before the deconvolution step:
-DeepCAD-RT: https://github.com/cabooster/DeepCAD-RT
-N2V: https://github.com/juglab/n2v
-If such a DL-based denoising is not necessary for your dataset, you can proceed directly with the Richardson–Lucy deconvolution step.
+```bash
+python -m pip install -r requirements.txt
+```
+
+Run ΔF/F preprocessing, split-block held-out evaluation, and common-phase 3D cluster-permutation analysis on an extracted recording:
+
+```bash
+python ca_analysis_scripts/run_widecat_analysis.py \
+    --dff-dir path/to/rl_deconvolved/<recording>/dfF \
+    --motion-metrics path/to/motion_corrected/<recording>/<recording>_motion_metrics.mat \
+    --out path/to/output_dir
+```
+
+Run unit tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+### Optional Denoising & Optical Sectioning
+
+For optional deep-learning denoising or dark-based optical sectioning prior to deconvolution, see the upstream toolboxes:
+
+- **Dark-based optical sectioning:** https://github.com/Cao-ruijie/Dark-sectioning
+- **DeepCAD-RT:** https://github.com/cabooster/DeepCAD-RT
+- **Noise2Void (N2V):** https://github.com/juglab/n2v
 
 ---
 
@@ -117,13 +136,13 @@ The optical path of the widefield setup is shown below:
 
 Used for calcium imaging with synchronized sensory stimulation to study stimulus-response and circuit dynamics.
 
-Here is an example of a small fraction of voxels identified to be locked in activity with a sound stimulus (L illustrates the position of the voxels on the brain mask and R shows the activity trace of these voxels wrt to the stimulation. Brain volumes acquired at ~0.5Hz):
+Here is an example of a small fraction of voxels identified to be locked in activity with a sound stimulus (L illustrates the position of the voxels on the brain mask and R shows the activity trace of these voxels wrt to the stimulation. Brain volumes acquired at ~0.5 Hz):
 
 <div align="center">
   <img src="imgs/traces1.png" alt="traces" width="400"/>
 </div>
 
-Below is an example of a computationally enhanced maximum intensity projection of a volumentric brain stack from the same larval fish as above (L is the raw stack and R is the enhanced stack):
+Below is an example of a computationally enhanced maximum intensity projection of a volumetric brain stack from the same larval fish as above (L is the raw stack and R is the enhanced stack):
 
 <div align="center">
   <img src="imgs/mip.png" alt="MIP" width="400"/>
@@ -158,6 +177,10 @@ Eftychios A. Pnevmatikakis and Andrea Giovannucci, NoRMCorre: An online algorith
 Krull, A., Buchholz, T.-O. & Jug, F. Noise2Void: Learning denoising from single noisy images. Proc. IEEE Conf. Comput. Vis. Pattern Recognit., 2129–2137 (2019).
 
 Lucy, L. B. An iterative technique for the rectification of observed distributions. Astron. J. 79, 745 (1974). https://doi.org/10.1086/111605
+
+Maris, E. & Oostenveld, R. Nonparametric statistical testing of EEG- and MEG-data. J. Neurosci. Methods 164, 177–190 (2007). https://doi.org/10.1016/j.jneumeth.2007.03.024
+
+Prichard, D. & Theiler, J. Generating surrogate data for time series with several simultaneously measured variables. Phys. Rev. Lett. 73, 951–954 (1994). https://doi.org/10.1103/PhysRevLett.73.951
 
 Richardson, W. H. Bayesian-based iterative method of image restoration. J. Opt. Soc. Am. 62, 55–59 (1972). https://doi.org/10.1364/JOSA.62.000055
 
