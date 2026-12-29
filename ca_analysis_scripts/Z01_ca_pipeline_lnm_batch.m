@@ -1,7 +1,8 @@
-%% Batch dF/F Analysis for WIDE-CAT
+function Z01_ca_pipeline_lnm_batch(result_root, mask_root)
+%% Batch Calcium Signal Extraction for WIDE-CAT
 
-% WIDE-CAT: A low-cost, open-source toolbox for widefield calcium imaging 
-% and voxel-based analysis, with optional structural enhancement via 
+% WIDE-CAT: A low-cost, open-source toolbox for widefield calcium imaging
+% and voxel-based analysis, with optional structural enhancement via
 % deconvolution or computational sectioning.
 % Copyright (C) 2025 Gokul Rajan
 %
@@ -18,139 +19,98 @@
 % You should have received a copy of the GNU General Public License
 % along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+% result_root contains one folder per deconvolved recording.
+% An optional mask_root contains one corresponding <recording>/dfF folder
+% with existing brain_mask.mat and bg_mask.mat files.
+narginchk(1, 2);
+if nargin < 2
+    mask_root = '';
+end
+if ~isfolder(result_root)
+    error('Input folder does not exist: %s', result_root);
+end
+planes = 20;
+stim_start = 26;
+stim_repeat = 25;
+stim_duration = 5;
+slice_acquisition_time = 0.030;
+roi_radius = 7;
 
-%%
-% Streams from Mpr, skips processed datasets, includes correct background subtraction,
-% and saves everything under results/<dataset>/dfF/
-
-%%
-clear; clc;
-
-%% — USER PARAMETERS — 
-INPUT_ROOT             = 'D:\Gokul\2026b_data\d';
-RESULT_ROOT            = fullfile(INPUT_ROOT, 'rl_deconvolved');%results
-frames_per_volume      = 20;
-stim_start_volume      = 26;    
-stim_repeat_volume     = 25;
-stim_duration_volumes  = 5;     
-slice_acquisition_time = 0.030; 
-baseline_window        = 25;    
-hex_radius             = 7;
-
-%% — PATH SETUP —
-if ispc
-    addpath(genpath('D:\Gokul\matlab\widefield\utility'));
-elseif ismac
-    addpath(genpath('/Users/gokulrajan/Documents/MATLAB/ZebranalysisSystem/zebraFunctions'));
+entries = dir(result_root);
+recordings = {entries([entries.isdir] & ~ismember({entries.name}, {'.', '..'})).name};
+if isempty(recordings)
+    error('Expected recording folders under %s.', result_root);
 end
 
-%% — FIND DATASET FOLDERS —
-D       = dir(RESULT_ROOT);
-isub    = [D.isdir] & ~ismember({D.name}, {'.','..'});
-subdirs = {D(isub).name};
-
-for i = 1:numel(subdirs)
-    subn     = subdirs{i};
-    outDir   = fullfile(RESULT_ROOT, subn);
-    dfF_dir  = fullfile(outDir, 'dfF');
-
-    if exist(dfF_dir, 'dir')
-        fprintf('Skipping %s (dfF exists)\n', subn);
+for i = 1:numel(recordings)
+    recording = recordings{i};
+    recording_dir = fullfile(result_root, recording);
+    output = fullfile(recording_dir, 'dfF');
+    if isfile(fullfile(output, 'roi_signals_corrected.mat')) && ...
+            isfile(fullfile(output, 'hex_rois.mat')) && ...
+            isfile(fullfile(output, 'brain_mask.mat')) && ...
+            isfile(fullfile(output, 'bg_mask.mat')) && ...
+            isfile(fullfile(output, 'stim_slices.mat')) && ...
+            isfile(fullfile(output, 'mean_volume.mat'))
+        fprintf('Skipping %s (voxel extraction exists)\n', recording);
         continue;
     end
-    mkdir(dfF_dir);
-    fprintf('\n=== Processing %s ===\n', subn);
-    
-    % Locate .mat
-    matpat = fullfile(outDir, [subn '*.mat']);% _motion_correct.mat
-    
-    F = dir(fullfile(outDir,'*.mat'));%dir(matpat);
-    if isempty(F)
-        warning('No motion_corrected.mat -> skipping %s\n', subn);
-        continue;
+
+    files = dir(fullfile(recording_dir, '*_rl_deconvolved.mat'));
+    if numel(files) ~= 1
+        error('Expected one deconvolved movie in %s.', recording_dir);
     end
-    motion_mat = fullfile(outDir, F(1).name);
-    m = matfile(motion_mat, 'Writable', false);
-    
-    [H, W, Z] = size(m, 'Mpr');
-    if mod(Z, frames_per_volume) ~= 0
-        warning('Z = %d not divisible by %d -> skipping %s', Z, frames_per_volume, subn);
-        continue;
+    movie_file = fullfile(files(1).folder, files(1).name);
+    movie = matfile(movie_file, 'Writable', false);
+    [height, width, frames] = size(movie, 'Mpr');
+    if mod(frames, planes) ~= 0
+        error('Movie frame count is not divisible by %d: %s', planes, movie_file);
     end
-    n_volumes = Z / frames_per_volume;
+    mean_vol = mean(movie.Mpr(:, :, 1:planes), 3);
+    if isempty(mask_root)
+        bg_mask = draw_mask(mean_vol, 'Draw background ROI');
+        mask2d = draw_mask(mean_vol, 'Draw brain ROI');
+        brain_mask = repmat(mask2d, [1, 1, planes]);
+    else
+        source = fullfile(mask_root, recording, 'dfF');
+        bg = load(fullfile(source, 'bg_mask.mat'), 'bg_mask');
+        brain = load(fullfile(source, 'brain_mask.mat'), 'brain_mask');
+        bg_mask = logical(bg.bg_mask);
+        brain_mask = logical(brain.brain_mask);
+    end
+    if ~isequal(size(bg_mask), [height, width]) || ...
+            ~isequal(size(brain_mask), [height, width, planes]) || ...
+            ~any(bg_mask(:)) || ~any(brain_mask(:)) || ...
+            any(brain_mask ~= brain_mask(:, :, 1), 'all')
+        error('Invalid background or shared-plane brain mask for %s.', recording);
+    end
 
-    %% Step 1: Compute and save mean volume
-    fprintf('  Computing mean-volume...\n');
-    mean_vol = mean(m.Mpr(:,:,1:frames_per_volume), 3);
-    save(fullfile(dfF_dir, 'mean_volume.mat'), 'mean_vol');
-    imwrite(mat2gray(mean_vol), fullfile(dfF_dir, 'mean_volume.png'));
-
-    %% Step 2: Background mask (interactive)
-    fprintf('  Select background ROI...\n');
-    figure; imshow(mean_vol, []); title('Draw background ROI');
-    h_bg = drawfreehand('Color','c');
-    bg_mask = createMask(h_bg); close;
-    save(fullfile(dfF_dir, 'bg_mask.mat'), 'bg_mask');
-
-    %% Step 3: Brain mask (interactive)
-    fprintf('  Draw brain mask on mean volume...\n');
-    figure; imshow(mean_vol, []); title('Draw brain mask');
-    h_brain = drawfreehand('Color','r');
-    mask2d = createMask(h_brain); close;
-    brain_mask = repmat(mask2d, [1 1 frames_per_volume]);
-    save(fullfile(dfF_dir, 'brain_mask.mat'), 'brain_mask');
-
-    %% Step 4: Stimulus periods
-    fprintf('  Computing stimulus timing...\n');
-
-    stim_periods_per_slice = compute_stim_timing( ...
-    n_volumes, ...
-    stim_start_volume, ...
-    stim_repeat_volume, ...
-    stim_duration_volumes, ...
-    frames_per_volume, ...
-    slice_acquisition_time);
-
-    save(fullfile(dfF_dir, 'stim_slices.mat'), 'stim_periods_per_slice');
-   
-    %% Step 5: ROI segmentation
-    fprintf('  Segmenting ROIs...\n');
-    hex_rois = segment_hexagonal_rois(motion_mat, brain_mask, hex_radius);
-    save(fullfile(dfF_dir, 'hex_rois.mat'), 'hex_rois', '-v7.3');
-
-    %% Step 6: ROI signal extraction
-    fprintf('  Extracting ROI signals...\n');
-    roi_signals = extract_roi_signals_parallel(motion_mat, hex_rois, frames_per_volume);
-
-    %% Step 7: Background subtraction
-    fprintf('  Background subtraction...\n');
-    bg_signal = extract_bg_signal(motion_mat, bg_mask, frames_per_volume);
+    stim_periods_per_slice = compute_stim_timing(frames / planes, ...
+        stim_start, stim_repeat, stim_duration, planes, slice_acquisition_time);
+    hex_rois = segment_hexagonal_rois(movie_file, brain_mask, roi_radius);
+    roi_signals = extract_roi_signals_parallel(movie_file, hex_rois, planes);
+    bg_signal = extract_bg_signal(movie_file, bg_mask, planes);
     roi_signals_corrected = subtract_background_from_signals(roi_signals, bg_signal);
-    save(fullfile(dfF_dir, 'roi_signals_corrected.mat'), 'roi_signals_corrected', 'bg_signal');
 
-    %% Step 8: ΔF/F
-    fprintf('  Calculating ΔF/F...\n');
-    dff = calculate_dff_rolling(roi_signals_corrected, baseline_window);
-    save(fullfile(dfF_dir, 'dff_signals.mat'), 'dff');
-
-    %% Step 9: Visualization (optional)
-    try
-        create_dff_max_projection(dff, hex_rois, 1:frames_per_volume*2);
-        plot_dff_raster_with_stim(dff, stim_periods_per_slice, ...
-            1:frames_per_volume, 1:size(dff,2));
-    catch
-        warning('Visualization failed for %s', subn);
+    if ~isfolder(output)
+        mkdir(output);
     end
-
-    %% Step 10: Metadata
-    file_info = struct();
-    file_info.dataset = subn;
-    file_info.processed_on = datestr(now);
-    file_info.frames_per_volume = frames_per_volume;
-    file_info.slice_acquisition_time = slice_acquisition_time;
-    save(fullfile(dfF_dir, 'file_info.mat'), 'file_info');
-
-    fprintf('  Done -> %s\n', dfF_dir);
+    save(fullfile(output, 'mean_volume.mat'), 'mean_vol', '-v7');
+    save(fullfile(output, 'bg_mask.mat'), 'bg_mask', '-v7');
+    save(fullfile(output, 'brain_mask.mat'), 'brain_mask', '-v7');
+    save(fullfile(output, 'stim_slices.mat'), 'stim_periods_per_slice', '-v7');
+    save(fullfile(output, 'hex_rois.mat'), 'hex_rois', '-v7.3');
+    temporary_file = [tempname(output) '.partial.mat'];
+    save(temporary_file, 'roi_signals_corrected', 'bg_signal', '-v7');
+    movefile(temporary_file, fullfile(output, 'roi_signals_corrected.mat'), 'f');
+end
 end
 
-fprintf('\n=== ALL DATASETS COMPLETE ===\n');
+function mask = draw_mask(projection, instruction)
+    frame = figure;
+    imshow(projection, []);
+    title(instruction);
+    region = drawfreehand('Color', 'c');
+    mask = createMask(region);
+    close(frame);
+end

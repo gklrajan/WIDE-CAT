@@ -1,3 +1,4 @@
+function Z02_rl_parDeconvol(inputRoot, outputRoot, psf_path)
 %% Richardson-Lucy Deconvolution for 3D Widefield Imaging
 % Recursive bulk processing of all *_motion_corrected.mat files
 
@@ -9,7 +10,7 @@
 % This program is free software: you can redistribute it and/or modify
 % it under the terms of the GNU General Public License as published by
 % the Free Software Foundation, either version 3 of the License, or
-% any later version.
+% (at your option) any later version.
 %
 % This program is distributed in the hope that it will be useful,
 % but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -19,53 +20,39 @@
 % You should have received a copy of the GNU General Public License
 % along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-clear;
-clc;
-
-%% Add functions to MATLAB path
-
-if ismac
-    addpath(genpath( ...
-        '/Users/gokulrajan/Documents/MATLAB/ZebranalysisSystem/zebraFunctions'));
-elseif ispc
-    addpath(genpath('D:\Gokul\matlab\widefield\utility'));
+narginchk(3, 3);
+inputRoot = char(inputRoot);
+outputRoot = char(outputRoot);
+psf_path = char(psf_path);
+if ~isfolder(inputRoot)
+    error('Input folder does not exist: %s', inputRoot);
 end
-
+if ~isfile(psf_path)
+    error('PSF TIFF does not exist: %s', psf_path);
+end
 
 %% ============================================================
 %  CONFIGURATION
 %  ============================================================
 
 pad_size = 20;              % XY symmetric padding
-num_iterations = 25;        % Richardson-Lucy iterations
+num_iterations = 5;         % Richardson-Lucy iterations
 slices_per_vol = 20;        % Z slices per acquired volume
 
 % Number of volumes simultaneously held in memory.
 % Increase if you have lots of RAM.
 volumes_per_batch = 8;
 
-% Skip files that have already been processed
-overwrite_existing = false;
-
-
-%% Paths
-
-% Search EVERYTHING below this folder
-inputRoot = 'D:\Gokul\2026b_data\d\results';
-
-% All RL results go here
-outputRoot = 'D:\Gokul\2026b_data\d\rl_deconvolved';
-
-psf_path = ...
-    'D:\Gokul\2024-Widefield\data\preprocessed\psf_prepared_for_RL.tif';
-
-
-%% Create output directory
-
-if ~exist(outputRoot, 'dir')
+if ~isfolder(outputRoot)
     mkdir(outputRoot);
 end
-
+[~, inputInfo] = fileattrib(inputRoot);
+[~, outputInfo] = fileattrib(outputRoot);
+inputRoot = inputInfo.Name;
+outputRoot = outputInfo.Name;
+if strcmpi(inputRoot, outputRoot)
+    error('Use a separate output folder for deconvolution.');
+end
 
 %% ============================================================
 %  LOAD PSF
@@ -78,14 +65,14 @@ psf = single(psf);
 
 psf_sum = sum(psf(:));
 
-if psf_sum <= 0
-    error('PSF has zero or negative total intensity.');
+if ~all(isfinite(psf(:))) || any(psf(:) < 0) || psf_sum <= 0
+    error('PSF must have finite nonnegative intensities with a positive total.');
 end
 
 psf = psf ./ psf_sum;
 
 fprintf('PSF dimensions: %d x %d x %d\n', ...
-    size(psf,1), size(psf,2), size(psf,3));
+    size(psf, 1), size(psf, 2), size(psf, 3));
 
 fprintf('PSF sum: %.10f\n', sum(psf(:)));
 fprintf('PSF max: %.6e\n\n', max(psf(:)));
@@ -114,7 +101,7 @@ for k = 1:numel(inputFiles)
     currentPath = fullfile( ...
         inputFiles(k).folder, inputFiles(k).name);
 
-    if startsWith(currentPath, outputRoot, 'IgnoreCase', true)
+    if startsWith(currentPath, [outputRoot filesep], 'IgnoreCase', true)
         keepFile(k) = false;
     end
 end
@@ -158,6 +145,7 @@ for fileIdx = 1:nFiles
     fprintf('============================================================\n');
     fprintf('Input:\n%s\n\n', input_path);
 
+    temporaryFile = '';
 
     try
 
@@ -223,18 +211,11 @@ for fileIdx = 1:nFiles
         % Existing output
         % ---------------------------------------------------------
 
-        if exist(output_mat_path, 'file')
-
-            if overwrite_existing
-                fprintf('Existing output found. Overwriting...\n');
-                delete(output_mat_path);
-            else
-                fprintf('Already processed. Skipping.\n');
-                skippedFiles = skippedFiles + 1;
-                continue;
-            end
+        if isfile(output_mat_path)
+            fprintf('Already processed. Skipping.\n');
+            skippedFiles = skippedFiles + 1;
+            continue;
         end
-
 
         %% --------------------------------------------------------
         % Open input MAT file
@@ -284,7 +265,8 @@ for fileIdx = 1:nFiles
         % without constructing the complete zeros array in RAM.
         % ---------------------------------------------------------
 
-        m_out = matfile(output_mat_path, 'Writable', true);
+        temporaryFile = [tempname(outputSubFolder) '.partial.mat'];
+        m_out = matfile(temporaryFile, 'Writable', true);
 
         m_out.Mpr(rows, cols, total_slices) = single(0);
 
@@ -343,7 +325,7 @@ for fileIdx = 1:nFiles
 
                 % Read ONLY this volume from disk
                 vol_data = single( ...
-                    m.Mpr(:,:,vol_start:vol_end));
+                    m.Mpr(:, :, vol_start:vol_end));
 
 
                 % Symmetric XY padding.
@@ -392,7 +374,7 @@ for fileIdx = 1:nFiles
                     vol * slices_per_vol;
 
 
-                m_out.Mpr(:,:,vol_start:vol_end) = ...
+                m_out.Mpr(:, :, vol_start:vol_end) = ...
                     deconv_results{j};
 
             end
@@ -407,6 +389,11 @@ for fileIdx = 1:nFiles
         end
 
 
+        clear m_out;
+        [ok, message] = movefile(temporaryFile, output_mat_path);
+        if ~ok
+            error('Could not finalize deconvolution: %s', message);
+        end
         fprintf('\nSUCCESS:\n%s\n', output_mat_path);
 
         successfulFiles = successfulFiles + 1;
@@ -418,6 +405,16 @@ for fileIdx = 1:nFiles
 
         fprintf(2, '\nFAILED:\n%s\n', input_path);
         fprintf(2, 'Reason: %s\n\n', ME.message);
+
+        if exist('m_out', 'var')
+            clear m_out;
+        end
+        if ~isempty(temporaryFile) && isfile(temporaryFile)
+            try
+                delete(temporaryFile);
+            catch
+            end
+        end
 
         % Continue to next dataset rather than terminating the batch
 
@@ -447,6 +444,11 @@ fprintf('============================================================\n\n');
 %  HELPER FUNCTIONS
 %  ============================================================
 
+if failedFiles > 0
+    error('%d recording(s) failed deconvolution. See the messages above.', failedFiles);
+end
+end
+
 function stack = load_tiff_stack(filepath)
 
     info = imfinfo(filepath);
@@ -460,7 +462,7 @@ function stack = load_tiff_stack(filepath)
         'single');
 
     for i = 1:num_images
-        stack(:,:,i) = single(imread(filepath, i));
+        stack(:, :, i) = single(imread(filepath, i));
     end
 
 end
